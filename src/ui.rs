@@ -15,6 +15,15 @@ use crate::currency::Bankroll;
 const CARD_DISPLAY_WIDTH: usize = 8;
 const MIN_TERMINAL_WIDTH: usize = 40;
 
+// In crossterm raw mode, \n moves the cursor down but NOT back to column 0.
+// Every rendered line must end with \r\n. This macro is a drop-in for
+// println! that appends \r before \n so output is correct in raw mode.
+macro_rules! tln {
+    () => { print!("\r\n") };
+    ($fmt:literal) => { print!(concat!($fmt, "\r\n")) };
+    ($fmt:literal, $($arg:tt)*) => { print!(concat!($fmt, "\r\n"), $($arg)*) };
+}
+
 /// Query the actual terminal width, clamped to a sensible minimum.
 fn terminal_width() -> usize {
     terminal::size()
@@ -24,13 +33,31 @@ fn terminal_width() -> usize {
 }
 
 /// How many cards fit in `available_cols` display columns.
+/// N cards need N×7 + (N−1)×1 = N×8−1 columns.
 fn max_cards_for_width(available_cols: usize) -> usize {
     if available_cols < 7 {
         return 1;
     }
-    // N cards need N*8 - 1 columns (last card has no trailing space).
-    // N*8 - 1 <= available  →  N <= (available + 1) / 8
     ((available_cols + 1) / CARD_DISPLAY_WIDTH).max(1)
+}
+
+/// Truncate `s` so it occupies at most `max_cols` display columns.
+/// Safe for multi-byte UTF-8: never splits a codepoint.
+/// Assumes each codepoint is 1 display column (correct for our game text).
+fn truncate_display(s: &str, max_cols: usize) -> &str {
+    let mut cols = 0usize;
+    for (byte_pos, _) in s.char_indices() {
+        if cols >= max_cols {
+            return &s[..byte_pos];
+        }
+        cols += 1;
+    }
+    s
+}
+
+/// Display-column width of a string (counts chars, not bytes).
+fn display_width(s: &str) -> usize {
+    s.chars().count()
 }
 
 pub fn clear_screen() {
@@ -50,7 +77,7 @@ pub fn show_cursor() {
     execute!(stdout(), cursor::Show).unwrap_or(());
 }
 
-/// Render a single card as 5 ASCII art lines.
+/// Render a single card as 5 ASCII art lines (each 7 display columns wide).
 pub fn card_lines(card: &Card) -> Vec<String> {
     let rank = card.rank.display();
     let suit = card.suit.symbol();
@@ -62,8 +89,8 @@ pub fn card_lines(card: &Card) -> Vec<String> {
         (format!("{} ", rank), format!(" {}", rank))
     };
 
-    // Use crossterm color codes via ANSI — these are the same bytes crossterm
-    // emits, but we build strings here so we can join them horizontally.
+    // Build colored card strings using raw ANSI codes so we can join them
+    // horizontally. Crossterm emits the same bytes.
     let color_prefix = if is_red { "\x1b[31m" } else { "\x1b[97m" };
     let reset = "\x1b[0m";
 
@@ -89,12 +116,13 @@ pub fn hidden_card_lines() -> Vec<String> {
     ]
 }
 
-/// Render cards side by side, clamped to `max_visible` cards.
-/// If more cards exist than fit, appends a "+N more" indicator on row 2.
+/// Render cards side by side with no limit (used outside raw mode / in tests).
 pub fn render_hand_cards(cards: &[Card], hide_second: bool) -> Vec<String> {
     render_hand_cards_clamped(cards, hide_second, usize::MAX)
 }
 
+/// Render cards side by side, showing at most `max_visible` cards.
+/// Rows where more cards were truncated get a "+N more" annotation.
 pub fn render_hand_cards_clamped(cards: &[Card], hide_second: bool, max_visible: usize) -> Vec<String> {
     if cards.is_empty() {
         return vec![String::new(); 5];
@@ -122,14 +150,14 @@ pub fn render_hand_cards_clamped(cards: &[Card], hide_second: bool, max_visible:
         }
     }
 
-    // Trim trailing space from each row.
+    // Trim the trailing space added after the last card.
     for row in result.iter_mut() {
         if row.ends_with(' ') {
             row.pop();
         }
     }
 
-    // If cards were truncated, annotate the middle row.
+    // Annotate the middle row when cards were clipped.
     if hidden_count > 0 {
         result[2].push_str(&format!("  \x1b[90m+{} more\x1b[0m", hidden_count));
     }
@@ -147,39 +175,38 @@ pub fn render_table(
     message: &str,
     hide_dealer_hole: bool,
 ) {
-    let mut stdout = stdout();
-    execute!(stdout, terminal::Clear(ClearType::All), cursor::MoveTo(0, 0)).unwrap_or(());
+    let mut out = stdout();
+    execute!(out, terminal::Clear(ClearType::All), cursor::MoveTo(0, 0)).unwrap_or(());
 
     let width = terminal_width();
-    // Cards in dealer/player sections are indented by 2/4 spaces.
-    let dealer_card_cols = width.saturating_sub(2);
-    let player_card_cols = width.saturating_sub(4);
-    let max_dealer_cards = max_cards_for_width(dealer_card_cols);
-    let max_player_cards = max_cards_for_width(player_card_cols);
+    // Indent: dealer 2 spaces, player 4 spaces.
+    let max_dealer_cards = max_cards_for_width(width.saturating_sub(2));
+    let max_player_cards = max_cards_for_width(width.saturating_sub(4));
 
-    // Title bar
+    // ── Title ────────────────────────────────────────────────────────────────
     let title = "♠ BLACKJACK ♠";
-    let padding = width.saturating_sub(title.len()) / 2;
-    println!("{}{}", " ".repeat(padding), title);
-    println!("{}", "─".repeat(width));
+    let title_w = display_width(title);
+    let padding = width.saturating_sub(title_w) / 2;
+    tln!("{}{}", " ".repeat(padding), title);
+    tln!("{}", "─".repeat(width));
 
-    // Bankroll info — truncate gracefully on narrow terminals
+    // ── Bankroll info ─────────────────────────────────────────────────────────
     let info1 = format!(
         "  Balance: ${:<10} Bet: ${:<8} Decks: {}  BJ Pays: {}",
         bankroll.balance, current_bet, settings.num_decks,
         settings.blackjack_payout.display()
     );
-    println!("{}", &info1[..info1.len().min(width)]);
+    tln!("{}", truncate_display(&info1, width));
 
     let info2 = format!(
         "  Session: W:{} L:{} P:{} Hands:{}",
         bankroll.session_wins, bankroll.session_losses,
         bankroll.session_pushes, bankroll.hands_played
     );
-    println!("{}", &info2[..info2.len().min(width)]);
-    println!("{}", "─".repeat(width));
+    tln!("{}", truncate_display(&info2, width));
+    tln!("{}", "─".repeat(width));
 
-    // Dealer section
+    // ── Dealer ────────────────────────────────────────────────────────────────
     let dealer_score = if hide_dealer_hole {
         dealer_hand.cards.first()
             .map(|c| format!("{}", c.value()))
@@ -190,15 +217,17 @@ pub fn render_table(
             if dealer_hand.is_soft() { " (soft)" } else { "" })
     };
 
-    println!("  DEALER: {}", dealer_score);
-    let dealer_rows = render_hand_cards_clamped(&dealer_hand.cards, hide_dealer_hole, max_dealer_cards);
+    tln!("  DEALER: {}", dealer_score);
+    let dealer_rows = render_hand_cards_clamped(
+        &dealer_hand.cards, hide_dealer_hole, max_dealer_cards,
+    );
     for row in &dealer_rows {
-        println!("  {}", row);
+        tln!("  {}", row);
     }
-    println!();
+    tln!();
 
-    // Player section
-    println!("{}", "─".repeat(width));
+    // ── Player hands ──────────────────────────────────────────────────────────
+    tln!("{}", "─".repeat(width));
     for (i, hand) in player_hands.iter().enumerate() {
         let marker = if i == active_hand_idx { "▶" } else { " " };
         let score = hand.score();
@@ -218,26 +247,25 @@ pub fn render_table(
             "  {}PLAYER [Hand {}]: {}{}{} | Bet: ${}",
             marker, i + 1, score, soft_str, status, hand.bet
         );
-        println!("{}", &header[..header.len().min(width)]);
+        tln!("{}", truncate_display(&header, width));
 
         let rows = render_hand_cards_clamped(&hand.cards, false, max_player_cards);
         for row in &rows {
-            println!("    {}", row);
+            tln!("    {}", row);
         }
-        println!();
+        tln!();
     }
 
-    // Message
-    println!("{}", "─".repeat(width));
+    // ── Message ───────────────────────────────────────────────────────────────
+    tln!("{}", "─".repeat(width));
     if !message.is_empty() {
-        // Word-wrap long messages at terminal width
         for chunk in wrap_text(message, width.saturating_sub(2)) {
-            println!("  {}", chunk);
+            tln!("  {}", chunk);
         }
-        println!("{}", "─".repeat(width));
+        tln!("{}", "─".repeat(width));
     }
 
-    let _ = stdout.flush();
+    let _ = out.flush();
 }
 
 pub fn render_betting_ui(
@@ -246,30 +274,30 @@ pub fn render_betting_ui(
     settings: &TableSettings,
     message: &str,
 ) {
-    let mut stdout = stdout();
-    execute!(stdout, terminal::Clear(ClearType::All), cursor::MoveTo(0, 0)).unwrap_or(());
+    let mut out = stdout();
+    execute!(out, terminal::Clear(ClearType::All), cursor::MoveTo(0, 0)).unwrap_or(());
 
     let width = terminal_width();
-    println!("{}", "─".repeat(width));
-    println!("  ♠ BLACKJACK — PLACE YOUR BET ♠");
-    println!("{}", "─".repeat(width));
-    println!("  Balance: ${}", bankroll.balance);
-    println!("  Current Bet: ${}", current_bet);
-    println!("  Min: ${:<10} Max: ${}", settings.min_bet, settings.max_bet);
-    println!("{}", "─".repeat(width));
-    println!("  Controls:");
-    println!("    ↑/↓     Increase/Decrease bet by ${}", settings.min_bet);
-    println!("    ←/→     Halve/Double bet");
-    println!("    Enter   Deal");
-    println!("    Q       Quit");
+    tln!("{}", "─".repeat(width));
+    tln!("  ♠ BLACKJACK — PLACE YOUR BET ♠");
+    tln!("{}", "─".repeat(width));
+    tln!("  Balance: ${}", bankroll.balance);
+    tln!("  Current Bet: ${}", current_bet);
+    tln!("  Min: ${:<10} Max: ${}", settings.min_bet, settings.max_bet);
+    tln!("{}", "─".repeat(width));
+    tln!("  Controls:");
+    tln!("    ↑/↓     Increase/Decrease bet by ${}", settings.min_bet);
+    tln!("    ←/→     Halve/Double bet");
+    tln!("    Enter   Deal");
+    tln!("    Q       Quit");
     if !message.is_empty() {
-        println!("{}", "─".repeat(width));
+        tln!("{}", "─".repeat(width));
         for chunk in wrap_text(message, width.saturating_sub(2)) {
-            println!("  {}", chunk);
+            tln!("  {}", chunk);
         }
     }
-    println!("{}", "─".repeat(width));
-    let _ = stdout.flush();
+    tln!("{}", "─".repeat(width));
+    let _ = out.flush();
 }
 
 pub fn render_action_bar(
@@ -281,25 +309,35 @@ pub fn render_action_bar(
     let width = terminal_width();
     let bar = format!(
         "  Actions: [H]it  [S]tand{}{}{}{} [Q]uit",
-        if can_double    { "  [D]ouble"    } else { "" },
-        if can_split     { "  [P]split"    } else { "" },
-        if can_insurance { "  [I]nsurance" } else { "" },
-        if can_surrender { "  [R]surrender"} else { "" },
+        if can_double    { "  [D]ouble"     } else { "" },
+        if can_split     { "  [P]split"     } else { "" },
+        if can_insurance { "  [I]nsurance"  } else { "" },
+        if can_surrender { "  [R]surrender" } else { "" },
     );
-    // On very narrow terminals, truncate rather than wrap the action bar.
-    println!("{}", &bar[..bar.len().min(width)]);
+    tln!("{}", truncate_display(&bar, width));
 }
 
-/// Naive word-wrap: split at spaces so no line exceeds `max_width` chars.
+/// Word-wrap `text` so each piece is at most `max_width` display columns.
 fn wrap_text(text: &str, max_width: usize) -> Vec<&str> {
-    if max_width == 0 || text.len() <= max_width {
+    if max_width == 0 || display_width(text) <= max_width {
         return vec![text];
     }
     let mut lines = Vec::new();
     let mut start = 0;
     while start < text.len() {
-        let end = (start + max_width).min(text.len());
-        // Try to break at a space.
+        let end = {
+            let mut col = 0;
+            let mut byte_end = text.len();
+            for (pos, _) in text[start..].char_indices() {
+                if col >= max_width {
+                    byte_end = start + pos;
+                    break;
+                }
+                col += 1;
+            }
+            byte_end
+        };
+        // Break at a space if possible.
         let break_at = if end == text.len() {
             end
         } else {
@@ -309,21 +347,21 @@ fn wrap_text(text: &str, max_width: usize) -> Vec<&str> {
                 .unwrap_or(end)
         };
         lines.push(text[start..break_at].trim_end());
-        start = break_at + 1;
+        start = break_at + text[break_at..].chars().next().map_or(1, |c| c.len_utf8());
     }
     lines
 }
 
 pub fn print_colored(text: &str, color: Color) {
-    let mut stdout = stdout();
-    queue!(stdout,
+    let mut out = stdout();
+    queue!(out,
         SetForegroundColor(color),
         Print(text),
         ResetColor,
     ).unwrap_or(());
-    stdout.flush().unwrap_or(());
+    out.flush().unwrap_or(());
 }
 
 pub fn print_separator(width: usize) {
-    println!("{}", "─".repeat(width));
+    tln!("{}", "─".repeat(width));
 }
