@@ -5,9 +5,20 @@ use crate::dealer::Dealer;
 use crate::deck::Deck;
 use crate::hand::Hand;
 use crate::input::{read_action, GameAction};
-use crate::rules::{
-    blackjack_payout, insurance_payout, surrender_recovery, TableSettings,
-};
+use crate::rules::{blackjack_payout, insurance_payout, surrender_recovery, TableSettings};
+
+/// Tracks insurance state for the current hand clearly.
+#[derive(Debug, Clone, PartialEq)]
+pub enum InsuranceState {
+    /// Not yet offered (dealer does not show ace, or offer not reached yet).
+    NotOffered,
+    /// Offered to player; awaiting decision.
+    Offered,
+    /// Player declined.
+    Declined,
+    /// Player accepted with this bet amount.
+    Taken(u32),
+}
 use crate::ui;
 
 #[derive(Debug, Clone, PartialEq)]
@@ -28,7 +39,7 @@ pub struct Game {
     pub bankroll: Bankroll,
     pub settings: TableSettings,
     pub current_bet: u32,
-    pub insurance_bet: Option<u32>,
+    pub insurance_bet: InsuranceState,
     pub state: GameState,
     pub message: String,
     pub split_count: u8,
@@ -45,7 +56,7 @@ impl Game {
             bankroll,
             settings,
             current_bet: 10,
-            insurance_bet: None,
+            insurance_bet: InsuranceState::NotOffered,
             state: GameState::Betting,
             message: String::new(),
             split_count: 0,
@@ -99,7 +110,12 @@ impl Game {
     fn betting_phase(&mut self) -> Result<bool, String> {
         self.current_bet = self.settings.clamp_bet(self.current_bet);
         loop {
-            ui::render_betting_ui(&self.bankroll, self.current_bet, &self.settings, &self.message);
+            ui::render_betting_ui(
+                &self.bankroll,
+                self.current_bet,
+                &self.settings,
+                &self.message,
+            );
             self.message.clear();
 
             let action = read_action(5000);
@@ -114,14 +130,14 @@ impl Game {
                     }
                 }
                 GameAction::BetIncrease => {
-                    self.current_bet = self.settings.clamp_bet(
-                        self.current_bet + self.settings.min_bet
-                    );
+                    self.current_bet = self
+                        .settings
+                        .clamp_bet(self.current_bet + self.settings.min_bet);
                 }
                 GameAction::BetDecrease => {
-                    self.current_bet = self.settings.clamp_bet(
-                        self.current_bet.saturating_sub(self.settings.min_bet)
-                    );
+                    self.current_bet = self
+                        .settings
+                        .clamp_bet(self.current_bet.saturating_sub(self.settings.min_bet));
                 }
                 GameAction::BetHalve => {
                     self.current_bet = self.settings.clamp_bet(self.current_bet / 2);
@@ -139,7 +155,7 @@ impl Game {
         self.dealer.reset();
         self.player_hands.clear();
         self.active_hand = 0;
-        self.insurance_bet = None;
+        self.insurance_bet = InsuranceState::NotOffered;
         self.split_count = 0;
 
         // Create player hand with bet
@@ -162,12 +178,7 @@ impl Game {
         if self.dealer.shows_ace() {
             self.state = GameState::PlayerTurn; // will handle insurance in player turn
         } else if self.player_hands[0].is_blackjack() {
-            // Check if dealer also has BJ
-            if self.dealer.has_blackjack() {
-                self.state = GameState::Payout;
-            } else {
-                self.state = GameState::Payout;
-            }
+            self.state = GameState::Payout;
         } else {
             self.state = GameState::PlayerTurn;
         }
@@ -176,10 +187,9 @@ impl Game {
     }
 
     fn player_turn_phase(&mut self) -> Result<(), String> {
-        // Handle insurance offer first if dealer shows ace and no insurance yet taken
-        if self.dealer.shows_ace() && self.insurance_bet.is_none() && self.settings.late_surrender {
-            self.render(true);
-            // Insurance prompt - only offer if player can afford it
+        // Handle insurance offer: gated on dealer ace only (independent of surrender rules).
+        if self.dealer.shows_ace() && self.insurance_bet == InsuranceState::NotOffered {
+            self.insurance_bet = InsuranceState::Offered;
             let max_insurance = (self.current_bet / 2).max(1);
             if self.bankroll.can_bet(max_insurance) {
                 self.message = format!(
@@ -189,13 +199,13 @@ impl Game {
                 self.render(true);
                 let action = read_action(10000);
                 if action == GameAction::Insurance {
-                    self.insurance_bet = Some(max_insurance);
+                    self.insurance_bet = InsuranceState::Taken(max_insurance);
                     self.message = "Insurance bet placed.".to_string();
                 } else {
-                    self.insurance_bet = Some(0); // marker: offered but declined
+                    self.insurance_bet = InsuranceState::Declined;
                 }
             } else {
-                self.insurance_bet = Some(0);
+                self.insurance_bet = InsuranceState::Declined;
             }
         }
 
@@ -316,7 +326,8 @@ impl Game {
 
         // Check resplit aces rule
         let is_aces = self.player_hands[self.active_hand].cards[0].is_ace();
-        if is_aces && self.player_hands[self.active_hand].from_split && !self.settings.resplit_aces {
+        if is_aces && self.player_hands[self.active_hand].from_split && !self.settings.resplit_aces
+        {
             self.message = "Re-splitting aces not allowed.".to_string();
             return Ok(());
         }
@@ -367,7 +378,10 @@ impl Game {
 
     fn dealer_turn_phase(&mut self) -> Result<(), String> {
         // Check if all player hands are busted/surrendered — no need to play
-        let all_busted = self.player_hands.iter().all(|h| h.is_bust() || h.surrendered);
+        let all_busted = self
+            .player_hands
+            .iter()
+            .all(|h| h.is_bust() || h.surrendered);
 
         self.dealer.reveal_hole();
 
@@ -426,10 +440,16 @@ impl Game {
                 let player_score = hand.score();
                 if player_score > dealer_score {
                     total_net += bet;
-                    results.push(format!("Win ({}vs{}): +${}", player_score, dealer_score, bet));
+                    results.push(format!(
+                        "Win ({}vs{}): +${}",
+                        player_score, dealer_score, bet
+                    ));
                 } else if player_score < dealer_score {
                     total_net -= bet;
-                    results.push(format!("Lose ({}vs{}): -${}", player_score, dealer_score, bet));
+                    results.push(format!(
+                        "Lose ({}vs{}): -${}",
+                        player_score, dealer_score, bet
+                    ));
                 } else {
                     total_net += 0;
                     results.push(format!("Push ({}): $0", player_score));
@@ -438,16 +458,14 @@ impl Game {
         }
 
         // Handle insurance
-        if let Some(ins_bet) = self.insurance_bet {
-            if ins_bet > 0 {
-                if dealer_bj {
-                    let ins_win = insurance_payout(ins_bet) as i64;
-                    total_net += ins_win;
-                    results.push(format!("Insurance pays: +${}", ins_win));
-                } else {
-                    total_net -= ins_bet as i64;
-                    results.push(format!("Insurance lost: -${}", ins_bet));
-                }
+        if let InsuranceState::Taken(ins_bet) = self.insurance_bet {
+            if dealer_bj {
+                let ins_win = insurance_payout(ins_bet) as i64;
+                total_net += ins_win;
+                results.push(format!("Insurance pays: +${}", ins_win));
+            } else {
+                total_net -= ins_bet as i64;
+                results.push(format!("Insurance lost: -${}", ins_bet));
             }
         }
 
@@ -467,7 +485,10 @@ impl Game {
         } else {
             format!("-${}", -total_net)
         };
-        self.message = format!("Result: {} | Net: {} | Balance: ${}", summary, net_str, self.bankroll.balance);
+        self.message = format!(
+            "Result: {} | Net: {} | Balance: ${}",
+            summary, net_str, self.bankroll.balance
+        );
 
         self.render(false);
         self.show_result_and_wait();
@@ -521,12 +542,10 @@ impl Game {
             && self.split_count < self.settings.max_splits
             && self.bankroll.can_bet(hand.bet);
 
-        let can_surrender = self.settings.late_surrender
-            && hand.cards.len() == 2
-            && !from_split;
+        let can_surrender = self.settings.late_surrender && hand.cards.len() == 2 && !from_split;
 
         let can_insurance = self.dealer.shows_ace()
-            && self.insurance_bet.is_none()
+            && self.insurance_bet == InsuranceState::NotOffered
             && hand.cards.len() == 2;
 
         ui::render_action_bar(can_double, can_split, can_surrender, can_insurance);

@@ -20,6 +20,7 @@ impl Dealer {
         self.hole_card_hidden = true;
     }
 
+    #[allow(dead_code)]
     pub fn deal_initial(&mut self, deck: &mut Deck) -> Result<(), String> {
         let c1 = deck.deal().ok_or("Deck empty")?;
         let c2 = deck.deal().ok_or("Deck empty")?;
@@ -36,6 +37,7 @@ impl Dealer {
         self.upcard().map(|c| c.is_ace()).unwrap_or(false)
     }
 
+    #[allow(dead_code)]
     pub fn has_blackjack(&self) -> bool {
         self.hand.is_blackjack()
     }
@@ -69,6 +71,7 @@ impl Dealer {
         Ok(())
     }
 
+    #[allow(dead_code)]
     /// Should dealer hit? (Used for AI logic testing)
     pub fn should_hit(score: u8, is_soft: bool, hits_soft17: bool) -> bool {
         if score < 17 {

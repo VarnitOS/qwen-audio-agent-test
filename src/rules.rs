@@ -112,8 +112,7 @@ impl TableSettings {
 /// Calculate winnings for a blackjack (natural) payout
 /// Returns the net profit (not including return of original bet)
 pub fn blackjack_payout(bet: u32, payout: Payout) -> u32 {
-    let profit = (bet as f64 * payout.multiplier()).floor() as u32;
-    profit
+    (bet as f64 * payout.multiplier()).floor() as u32
 }
 
 /// Calculate insurance payout (2:1 on insurance bet)

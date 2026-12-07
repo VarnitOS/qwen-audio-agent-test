@@ -80,10 +80,14 @@ impl Hand {
     }
 
     pub fn is_done(&self) -> bool {
-        self.surrendered || self.stood || self.is_bust() || self.is_blackjack()
+        self.surrendered
+            || self.stood
+            || self.is_bust()
+            || self.is_blackjack()
             || (self.doubled && self.cards.len() >= 3)
     }
 
+    #[allow(dead_code)]
     pub fn card_count(&self) -> usize {
         self.cards.len()
     }
