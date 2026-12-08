@@ -1,5 +1,5 @@
-use rand::seq::SliceRandom;
 use rand::rng;
+use rand::seq::SliceRandom;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum Suit {
@@ -81,9 +81,19 @@ impl Rank {
 
     pub fn all() -> [Rank; 13] {
         [
-            Rank::Ace, Rank::Two, Rank::Three, Rank::Four, Rank::Five,
-            Rank::Six, Rank::Seven, Rank::Eight, Rank::Nine, Rank::Ten,
-            Rank::Jack, Rank::Queen, Rank::King,
+            Rank::Ace,
+            Rank::Two,
+            Rank::Three,
+            Rank::Four,
+            Rank::Five,
+            Rank::Six,
+            Rank::Seven,
+            Rank::Eight,
+            Rank::Nine,
+            Rank::Ten,
+            Rank::Jack,
+            Rank::Queen,
+            Rank::King,
         ]
     }
 }
@@ -107,6 +117,7 @@ impl Card {
         self.rank == Rank::Ace
     }
 
+    #[allow(dead_code)]
     pub fn is_ten_value(&self) -> bool {
         self.rank.value() == 10
     }
@@ -170,6 +181,7 @@ impl Deck {
         }
     }
 
+    #[allow(dead_code)]
     pub fn cards_remaining(&self) -> usize {
         self.cards.len() - self.dealt
     }

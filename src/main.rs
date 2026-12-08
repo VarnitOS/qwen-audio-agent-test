@@ -103,7 +103,8 @@ fn main() {
     }
 
     // Save settings if changed
-    if cli.decks.is_some() || cli.payout.is_some() || cli.min_bet.is_some() || cli.max_bet.is_some() {
+    if cli.decks.is_some() || cli.payout.is_some() || cli.min_bet.is_some() || cli.max_bet.is_some()
+    {
         if let Err(e) = settings.save() {
             eprintln!("Warning: could not save settings: {}", e);
         }

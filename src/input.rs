@@ -20,7 +20,10 @@ pub enum GameAction {
 
 pub fn read_action(timeout_ms: u64) -> GameAction {
     if event::poll(Duration::from_millis(timeout_ms)).unwrap_or(false) {
-        if let Ok(Event::Key(KeyEvent { code, modifiers, .. })) = event::read() {
+        if let Ok(Event::Key(KeyEvent {
+            code, modifiers, ..
+        })) = event::read()
+        {
             // Allow Ctrl+C to quit
             if modifiers.contains(KeyModifiers::CONTROL) && code == KeyCode::Char('c') {
                 return GameAction::Quit;
@@ -53,6 +56,7 @@ pub fn wait_for_key() -> KeyCode {
     }
 }
 
+#[allow(dead_code)]
 pub fn read_line_raw() -> String {
     // For non-raw mode input (menus, prompts)
     let mut input = String::new();
