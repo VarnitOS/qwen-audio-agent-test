@@ -1,5 +1,4 @@
 /// Integration tests for payout calculations
-
 use qwen_audio_agent_test::rules::{
     blackjack_payout, insurance_payout, surrender_recovery, Payout,
 };

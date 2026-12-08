@@ -128,13 +128,23 @@ impl Bankroll {
             println!("No session history yet.");
             return;
         }
-        println!("{:<20} {:>10} {:>10} {:>8} {:>6} {:>6} {:>6} {:>8}",
-            "Date", "Start($)", "End($)", "Hands", "W", "L", "P", "Net($)");
+        println!(
+            "{:<20} {:>10} {:>10} {:>8} {:>6} {:>6} {:>6} {:>8}",
+            "Date", "Start($)", "End($)", "Hands", "W", "L", "P", "Net($)"
+        );
         println!("{}", "-".repeat(80));
         for s in self.history.iter().rev().take(20) {
-            println!("{:<20} {:>10} {:>10} {:>8} {:>6} {:>6} {:>6} {:>+8}",
-                s.date, s.starting_balance, s.ending_balance,
-                s.hands_played, s.wins, s.losses, s.pushes, s.net);
+            println!(
+                "{:<20} {:>10} {:>10} {:>8} {:>6} {:>6} {:>6} {:>+8}",
+                s.date,
+                s.starting_balance,
+                s.ending_balance,
+                s.hands_played,
+                s.wins,
+                s.losses,
+                s.pushes,
+                s.net
+            );
         }
     }
 }

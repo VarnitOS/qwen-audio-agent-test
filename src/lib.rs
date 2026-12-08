@@ -1,8 +1,12 @@
 pub mod currency;
 pub mod dealer;
 pub mod deck;
+pub mod engine;
+pub mod export;
 pub mod game;
 pub mod hand;
 pub mod input;
+pub mod query;
 pub mod rules;
+pub mod store;
 pub mod ui;

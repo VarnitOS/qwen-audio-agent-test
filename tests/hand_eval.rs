@@ -1,5 +1,4 @@
 /// Integration tests for hand evaluation logic
-
 use qwen_audio_agent_test::deck::{Card, Rank, Suit};
 use qwen_audio_agent_test::hand::Hand;
 

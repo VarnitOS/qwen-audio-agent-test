@@ -1,9 +1,8 @@
-/// Integration tests for game flow scenarios
-
-use qwen_audio_agent_test::deck::{Card, Rank, Suit, Deck};
-use qwen_audio_agent_test::hand::Hand;
 use qwen_audio_agent_test::dealer::Dealer;
-use qwen_audio_agent_test::rules::{TableSettings, Payout, blackjack_payout};
+/// Integration tests for game flow scenarios
+use qwen_audio_agent_test::deck::{Card, Deck, Rank, Suit};
+use qwen_audio_agent_test::hand::Hand;
+use qwen_audio_agent_test::rules::{blackjack_payout, Payout, TableSettings};
 
 fn card(rank: Rank) -> Card {
     Card::new(rank, Suit::Spades)
@@ -227,7 +226,10 @@ fn deck_reshuffles_at_75_percent_penetration() {
     for _ in 0..(total * 76 / 100) {
         deck.deal();
     }
-    assert!(deck.needs_reshuffle(), "Deck should need reshuffle after 76% dealt");
+    assert!(
+        deck.needs_reshuffle(),
+        "Deck should need reshuffle after 76% dealt"
+    );
 }
 
 #[test]
@@ -238,5 +240,8 @@ fn deck_no_reshuffle_before_75() {
     for _ in 0..(total * 74 / 100) {
         deck.deal();
     }
-    assert!(!deck.needs_reshuffle(), "Deck should not need reshuffle at 74%");
+    assert!(
+        !deck.needs_reshuffle(),
+        "Deck should not need reshuffle at 74%"
+    );
 }
